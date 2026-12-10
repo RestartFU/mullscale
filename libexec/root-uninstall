@@ -1,0 +1,24 @@
+#!/bin/bash
+# Root half of `mullscale uninstall`.   usage: root-uninstall <username>
+set -uo pipefail
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=../lib/common.sh
+. "$SRC/lib/common.sh"
+[ "$(id -u)" = 0 ] || { echo "must run as root" >&2; exit 1; }
+USER_NAME="${1:?username}"
+USER_HOME="$(/usr/bin/dscl . -read "/Users/$USER_NAME" NFSHomeDirectory | /usr/bin/awk '{print $2}')"
+USER_ID="$(id -u "$USER_NAME")"
+
+launchctl bootout "gui/$USER_ID/$LABEL_AGENT" 2>/dev/null
+rm -f "$USER_HOME/Library/LaunchAgents/$LABEL_AGENT.plist"
+launchctl bootout "system/$LABEL_DAEMON" 2>/dev/null
+rm -f "/Library/LaunchDaemons/$LABEL_DAEMON.plist"
+/sbin/pfctl -a "$ANCHOR" -F rules >/dev/null 2>&1
+/sbin/pfctl -a "$ANCHOR" -F nat >/dev/null 2>&1
+for f in /etc/resolver/*; do
+  [ -f "$f" ] && /usr/bin/grep -q '^# managed by mullscale' "$f" && rm -f "$f"
+done
+/usr/bin/grep -q 'installed by mullscale' /usr/local/bin/tailscale 2>/dev/null && rm -f /usr/local/bin/tailscale
+rm -f "$PREFIX/bin/mullscale" "$CONF" "$STATE_IFACES" /var/run/mullscale.rules
+rm -rf "$SHARE"
+echo "✓ mullscale removed (Mullvad and Tailscale settings untouched)"

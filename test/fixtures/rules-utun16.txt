@@ -1,0 +1,3 @@
+# managed by mullscale - do not edit
+no nat on utun16 all
+pass quick on utun16 all no state

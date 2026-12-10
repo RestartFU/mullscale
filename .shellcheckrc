@@ -1,0 +1,2 @@
+# lib/common.sh is sourced via a runtime path
+disable=SC1091

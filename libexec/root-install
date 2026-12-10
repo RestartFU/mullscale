@@ -1,0 +1,63 @@
+#!/bin/bash
+# Root half of `mullscale install`. Idempotent: re-running repairs everything.
+#   usage: root-install <username> [tailnet-domain]
+set -euo pipefail
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=../lib/common.sh
+. "$SRC/lib/common.sh"
+
+[ "$(id -u)" = 0 ] || { echo "root-install must run as root (use: mullscale install)" >&2; exit 1; }
+USER_NAME="${1:?username}"; DOMAIN="${2:-}"
+USER_HOME="$(/usr/bin/dscl . -read "/Users/$USER_NAME" NFSHomeDirectory | /usr/bin/awk '{print $2}')"
+USER_ID="$(id -u "$USER_NAME")"
+[ -d "$USER_HOME" ] || { echo "cannot find home of $USER_NAME" >&2; exit 1; }
+
+# The stock anchor point must exist, or the exception cannot run before Mullvad.
+if ! /usr/bin/grep -q '^anchor "com.apple/\*"' /etc/pf.conf; then
+  echo "ERROR: /etc/pf.conf has no 'anchor \"com.apple/*\"' line (non-stock pf.conf). Restore it and re-run." >&2
+  exit 1
+fi
+
+# --- 1) root-owned copy (the daemon runs as root: it must not be user-writable)
+if [ "$SRC" != "$SHARE" ]; then
+  rm -rf "$SHARE.new"; mkdir -p "$SHARE.new"
+  cp -R "$SRC/bin" "$SRC/lib" "$SRC/libexec" "$SRC/launchd" "$SHARE.new/"
+  for f in README.md LICENSE; do [ -f "$SRC/$f" ] && cp "$SRC/$f" "$SHARE.new/"; done
+  rm -rf "$SHARE"; mv "$SHARE.new" "$SHARE"
+fi
+chown -R root:wheel "$SHARE"; chmod -R go-w "$SHARE"; chmod 755 "$SHARE"/bin/* "$SHARE"/libexec/*
+mkdir -p "$PREFIX/bin" "$PREFIX/etc"
+ln -sf "$SHARE/bin/mullscale" "$PREFIX/bin/mullscale"
+
+# --- 2) config ----------------------------------------------------------------
+if [ -n "$DOMAIN" ] && valid_domain "$DOMAIN"; then echo "TAILNET_DOMAIN=$DOMAIN" > "$CONF"; fi
+
+# --- 3) a `tailscale` CLI that always matches the app ---------------------------
+# Symlinking the app binary crashes it; a stale Homebrew CLI causes version-skew errors.
+if [ -d "$TS_APP" ]; then
+  for t in /opt/homebrew/bin/tailscale /usr/local/bin/tailscale; do
+    if [ -L "$t" ] && [[ "$(readlink "$t")" == *Tailscale.app* ]]; then rm -f "$t"; fi   # broken symlink style
+  done
+  if [ ! -e /usr/local/bin/tailscale ]; then
+    printf '#!/bin/sh\n# installed by mullscale\nexec "%s/Contents/MacOS/Tailscale" "$@"\n' "$TS_APP" > /usr/local/bin/tailscale
+    chmod 755 /usr/local/bin/tailscale
+  fi
+fi
+
+# --- 4) root daemon -------------------------------------------------------------
+P="/Library/LaunchDaemons/$LABEL_DAEMON.plist"
+/usr/bin/sed -e "s#__SHARE__#$SHARE#g" -e "s#__LOG__#$DAEMON_LOG#g" "$SHARE/launchd/daemon.plist" > "$P"
+chown root:wheel "$P"; chmod 644 "$P"
+launchctl bootout "system/$LABEL_DAEMON" 2>/dev/null || true
+launchctl bootstrap system "$P"
+echo "✓ firewall guard (root daemon) running"
+
+# --- 5) per-user agent ------------------------------------------------------------
+A="$USER_HOME/Library/LaunchAgents/$LABEL_AGENT.plist"
+mkdir -p "$USER_HOME/Library/LaunchAgents" "$USER_HOME/Library/Logs"
+chown "$USER_NAME" "$USER_HOME/Library/LaunchAgents" "$USER_HOME/Library/Logs" 2>/dev/null || true
+/usr/bin/sed -e "s#__SHARE__#$SHARE#g" -e "s#__HOME__#$USER_HOME#g" "$SHARE/launchd/agent.plist" > "$A"
+chown "$USER_NAME:staff" "$A"; chmod 644 "$A"
+launchctl bootout "gui/$USER_ID/$LABEL_AGENT" 2>/dev/null || true
+if launchctl bootstrap "gui/$USER_ID" "$A" 2>/dev/null; then echo "✓ Tailscale watcher (user agent) running"
+else echo "! Tailscale watcher installed; it starts at your next login"; fi

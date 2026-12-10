@@ -1,0 +1,23 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: |
+          brew install shellcheck >/dev/null
+          shellcheck -s bash bin/mullscale libexec/* lib/common.sh install.sh test/run.sh
+      - name: plist lint
+        run: plutil -lint launchd/*.plist
+      - name: unit tests + real pf anchor load
+        run: MULLSCALE_TEST_PF=1 bash test/run.sh
+      - name: CLI smoke
+        run: |
+          bash bin/mullscale version
+          bash bin/mullscale help

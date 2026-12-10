@@ -1,0 +1,109 @@
+#!/bin/bash
+# mullscale watch: per-user LaunchAgent (KeepAlive).
+#
+# Tailscale's macOS network extension (App Store and standalone builds) pins its
+# transport (control, DERP, peer UDP) to whichever interface was the default when
+# it started. If Mullvad connects later (typically at boot), Mullvad firewalls
+# that interface and Tailscale silently dies while still reporting "Running".
+# `tailscale debug rebind/restun` and `down/up` do not recover it. Restarting the
+# extension does, which is what quitting and reopening the app achieves.
+#
+# This agent watches Mullvad's state. Whenever it settles into a new state, and
+# every 60s while connected, it disco-pings online tailnet peers. If the pings
+# fail, it relaunches Tailscale. It leaves Tailscale alone if you quit it or
+# switched it off.
+
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=../lib/common.sh
+. "$HERE/lib/common.sh"
+
+COOLDOWN=45        # min seconds between relaunches
+PERIODIC=60        # health check interval while Mullvad is connected
+SETTLE_UP=3        # wait after Mullvad connects before probing
+SETTLE_DOWN=10     # Tailscale normally heals itself when Mullvad goes away
+
+TS="$(ts_cli)"; MV="$(mullvad_cli)"
+log() { echo "$(date '+%F %T') $*"; }
+
+mullvad_sig() { [ -n "$MV" ] || { echo "absent -"; return; }; to 5 "$MV" status --json 2>/dev/null | mullvad_sig_from_json; }
+ts_info() { to 8 "$TS" status --json 2>/dev/null | ts_info_from_json; }
+app_running() { /usr/bin/pgrep -xq Tailscale; }
+
+# 0 healthy | 1 broken | 2 leave alone (quit/off/logged out) | 3 unknown (no peers online)
+probe() {
+  [ -n "$TS" ] || return 2
+  [ -d "$TS_APP" ] && ! app_running && return 2
+  local info st peers ip pids=() rc=1
+  info="$(ts_info)"; st="${info%% *}"; peers="${info#"$st"}"
+  case "$st" in
+    Stopped|NeedsLogin|NeedsMachineAuth) return 2 ;;
+    NoState|Starting|unknown|"") return 1 ;;
+  esac
+  [ -z "${peers// /}" ] && return 3
+  local tmp; tmp="$(mktemp -d)"
+  for ip in $peers; do   # ping peers in parallel; any pong = healthy
+    ( to 6 "$TS" ping -c 1 --timeout 4s "$ip" 2>/dev/null | /usr/bin/grep -q '^pong' && : > "$tmp/ok" ) &
+    pids+=($!)
+  done
+  wait "${pids[@]}" 2>/dev/null
+  [ -e "$tmp/ok" ] && rc=0
+  rm -rf "$tmp"; return $rc
+}
+
+relaunch() {
+  if [ ! -d "$TS_APP" ]; then log "Tailscale looks stuck ($1) but it is not the macOS app; restart tailscaled manually"; return; fi
+  log "relaunching Tailscale ($1)"
+  to 20 /usr/bin/osascript -e 'quit app "Tailscale"' >/dev/null 2>&1
+  for _ in $(seq 1 15); do app_running || break; sleep 1; done
+  app_running && { /usr/bin/pkill -x Tailscale; sleep 2; }
+  /usr/bin/open -g -a "$TS_APP"
+  local st=unknown
+  for _ in $(seq 1 30); do
+    sleep 1; st="$(ts_info)"; st="${st%% *}"
+    case "$st" in Running|Stopped|NeedsLogin) break ;; esac
+  done
+  # quitting the app can leave it switched off
+  [ "$st" = Stopped ] && { to 30 "$TS" up >/dev/null 2>&1; sleep 2; st="$(ts_info)"; st="${st%% *}"; }
+  last_relaunch=$(date +%s)
+  log "Tailscale state after relaunch: $st"
+}
+
+check() {  # $1 reason, $2 transition|periodic
+  probe; local r=$?
+  case $r in
+    0|2) strikes=0; return ;;
+    3) [ "$2" = transition ] || return ;;   # no peers online: only act right after a Mullvad change
+  esac
+  strikes=$((strikes + 1))
+  [ "$2" = periodic ] && [ $strikes -lt 2 ] && return
+  [ $(( $(date +%s) - last_relaunch )) -lt $COOLDOWN ] && return
+  relaunch "$1"; strikes=0
+  sleep 3
+  if probe; then log "tailnet healthy after relaunch"; else log "still unhealthy after relaunch (probe=$?)"; fi
+}
+
+last_relaunch=0; strikes=0
+case "${1:-}" in
+  --probe) probe; r=$?; echo "probe=$r (0 ok, 1 broken, 2 off/quit, 3 no peers online)"; exit $r ;;
+  --relaunch) relaunch "manual"; exit 0 ;;
+esac
+
+log "watch $MULLSCALE_VERSION starting (pid $$) ts=${TS:-none} mullvad=${MV:-none}"
+prev=""; last_check=$(date +%s); pending=0
+while :; do
+  sig="$(mullvad_sig)"
+  if [ "$sig" != "$prev" ]; then
+    log "mullvad: ${prev:-start} -> $sig"
+    prev="$sig"
+    case "$sig" in connected*) d=$SETTLE_UP ;; *) d=$SETTLE_DOWN ;; esac
+    pending=$(( $(date +%s) + d ))
+  fi
+  now=$(date +%s); state="${sig%% *}"
+  if [ $pending -gt 0 ] && [ "$now" -ge $pending ]; then
+    pending=0
+    case "$state" in connected|disconnected) check "mullvad now $sig" transition; last_check=$now ;; esac
+  elif [ "$state" = connected ] && [ $((now - last_check)) -ge $PERIODIC ]; then
+    check "periodic check" periodic; last_check=$now
+  fi
+  sleep 2
+done

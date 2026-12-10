@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>io.github.wiztek-llc.mullscale.watch</string>
+	<key>ProgramArguments</key>
+	<array><string>/bin/bash</string><string>__SHARE__/libexec/watch</string></array>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><true/>
+	<key>ThrottleInterval</key><integer>5</integer>
+	<key>ProcessType</key><string>Background</string>
+	<key>LimitLoadToSessionType</key><string>Aqua</string>
+	<key>StandardOutPath</key><string>__HOME__/Library/Logs/mullscale.log</string>
+	<key>StandardErrorPath</key><string>__HOME__/Library/Logs/mullscale.log</string>
+</dict>
+</plist>

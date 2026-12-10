@@ -1,0 +1,139 @@
+#!/bin/bash
+# mullscale: run the Mullvad VPN app and Tailscale together on macOS.
+#
+#   mullscale [status]   health check of everything
+#   mullscale fix        repair now: reload the firewall exception + relaunch Tailscale
+#   mullscale install    install or repair the background services (one admin prompt)
+#   mullscale uninstall  remove everything
+#   mullscale logs       follow the service logs
+#   mullscale version
+set -u
+SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"
+SRC="$(cd "$(dirname "$SELF")/.." && pwd)"
+# shellcheck source=../lib/common.sh
+. "$SRC/lib/common.sh"
+
+if [ -t 1 ]; then G=$'\e[32m'; R=$'\e[31m'; Y=$'\e[33m'; B=$'\e[1m'; N=$'\e[0m'; else G=; R=; Y=; B=; N=; fi
+FAILS=0
+ok()   { echo "  ${G}✓${N} $*"; }
+bad()  { echo "  ${R}✗${N} $*"; FAILS=$((FAILS + 1)); }
+warn() { echo "  ${Y}!${N} $*"; }
+die()  { echo "${R}error:${N} $*" >&2; exit 1; }
+
+# Run as root: sudo when there is a terminal; otherwise the native macOS password dialog.
+as_root() {
+  if [ "$(id -u)" = 0 ]; then "$@"; return; fi
+  # shellcheck disable=SC2024  # the tty is for the password prompt, not a file
+  if [ -t 1 ] || [ -t 2 ]; then sudo "$@" </dev/tty; return; fi
+  local f rc; f="$(mktemp -t mullscale)"
+  { echo '#!/bin/bash'; printf '%q ' "$@"; echo; } > "$f"
+  /usr/bin/osascript -e "do shell script \"/bin/bash '$f'\" with administrator privileges with prompt \"mullscale needs admin rights to install its firewall exception.\""
+  rc=$?; rm -f "$f"; return $rc
+}
+
+preflight() {
+  [ "$(uname -s)" = Darwin ] || die "mullscale is for macOS only."
+  local major; major="$(sw_vers -productVersion | cut -d. -f1)"
+  [ "$major" -ge 13 ] 2>/dev/null || die "macOS 13 or newer is required."
+  [ -n "$(mullvad_cli)" ] || die "Mullvad VPN app not found. Install it from https://mullvad.net/download"
+  [ -n "$(ts_cli)" ] || die "Tailscale not found. Install it from https://tailscale.com/download/mac"
+}
+
+cmd_status() {
+  local TS MV tsj msig bs ts_ip dom peer peer_dns
+  TS="$(ts_cli)"; MV="$(mullvad_cli)"
+  tsj="$(to 8 "$TS" status --json 2>/dev/null)"
+  bs="$(printf '%s' "$tsj" | json_get BackendState)"; bs="${bs:-unknown}"
+  read -r ts_ip dom peer peer_dns <<<"$(printf '%s' "$tsj" | ts_summary_from_json)"
+  msig="$(to 5 "$MV" status 2>/dev/null | head -1)"
+
+  echo "${B}Apps${N}"
+  case "$msig" in
+    Connected*) ok "Mullvad: connected" ;;
+    Disconnected*) warn "Mullvad: disconnected" ;;
+    "") bad "Mullvad: daemon not responding" ;;
+    *) bad "Mullvad: $msig" ;;
+  esac
+  if [ "$bs" = Running ]; then ok "Tailscale: running (${ts_ip:-?})"; else bad "Tailscale: $bs"; fi
+  local appv cliv
+  appv="$(to 5 "$TS" version 2>/dev/null | head -1)"; cliv="$(to 5 tailscale version 2>/dev/null | head -1)"
+  if [ -z "$cliv" ]; then warn "no \`tailscale\` command on PATH (run: mullscale install)"
+  elif [ "$cliv" != "$appv" ]; then warn "\`tailscale\` on PATH is $cliv but the app is $appv (stale Homebrew CLI? run: mullscale install)"
+  else ok "tailscale CLI matches the app ($appv)"; fi
+
+  echo "${B}Settings${N}"
+  if to 5 "$MV" dns get 2>/dev/null | grep -qE 'Block .*: true'; then
+    bad "Mullvad DNS content blockers are on; their 100.64.0.x servers collide with Tailscale (run: mullscale install)"
+  else ok "Mullvad DNS content blockers off"; fi
+
+  echo "${B}Services${N}"
+  if launchctl print "system/$LABEL_DAEMON" >/dev/null 2>&1; then ok "firewall guard daemon loaded"; else bad "firewall guard daemon not loaded (run: mullscale install)"; fi
+  if launchctl print "gui/$(id -u)/$LABEL_AGENT" >/dev/null 2>&1; then ok "Tailscale watcher loaded"; else bad "Tailscale watcher not loaded (run: mullscale install)"; fi
+  local ifs guarded; ifs="$(tailscale_ifaces)"; guarded="$(cat "$STATE_IFACES" 2>/dev/null)"
+  if [ -z "$ifs" ]; then warn "no Tailscale interface up"
+  elif [ "$ifs" = "$guarded" ]; then ok "firewall exception active on $ifs"
+  else bad "firewall exception not on Tailscale's interface ($ifs; guarding: ${guarded:-none})"; fi
+  if [ -n "$dom" ] && [ "$dom" != "-" ]; then
+    if grep -q 100.100.100.100 "/etc/resolver/$dom" 2>/dev/null; then ok "MagicDNS resolver for $dom"; else bad "/etc/resolver/$dom missing"; fi
+  fi
+
+  echo "${B}Live tests${N}"
+  if [ -z "$peer" ] || [ "$peer" = "-" ]; then warn "no online peer to test against"
+  else
+    if to 8 "$TS" ping -c 1 --timeout 5s "$peer" 2>/dev/null | grep -q '^pong'; then ok "Tailscale transport → $peer_dns"
+    else bad "Tailscale transport → $peer_dns (try: mullscale fix)"; fi
+    if /sbin/ping -c 2 -t 4 -q "$peer" 2>/dev/null | grep -qE ' [12] packets received'; then ok "system traffic → $peer"
+    elif to 5 /usr/bin/nc -z -G 3 "$peer" 22 2>/dev/null; then ok "system traffic (tcp/22) → $peer"
+    else warn "no ICMP/SSH reply from $peer (its firewall, or ours? try: mullscale fix)"; fi
+    local r; r="$(dscacheutil -q host -a name "$peer_dns" 2>/dev/null | awk '/ip_address/{print $2; exit}')"
+    if [ -n "$r" ]; then ok "MagicDNS $peer_dns → $r"; else bad "MagicDNS $peer_dns does not resolve"; fi
+  fi
+  if dscacheutil -q host -a name mullvad.net 2>/dev/null | grep -q ip_address; then ok "public DNS works"; else bad "public DNS broken"; fi
+  local me; me="$(curl -s -m 8 https://am.i.mullvad.net/connected 2>/dev/null)"
+  case "$me" in
+    *"are connected"*) local srv="${me#*server }"; ok "internet goes through Mullvad (${srv%%)*})" ;;
+    *"not connected"*)
+      case "$msig" in Connected*) bad "traffic is NOT going through Mullvad" ;; *) warn "internet goes through your ISP (Mullvad is disconnected)" ;; esac ;;
+    *) bad "internet unreachable" ;;
+  esac
+  echo
+  if [ $FAILS -eq 0 ]; then echo "${G}${B}All good.${N}"; else echo "${R}${B}$FAILS problem(s).${N} Try: ${B}mullscale fix${N}"; fi
+  return $FAILS
+}
+
+cmd_install() {
+  preflight
+  local MV TS dom
+  MV="$(mullvad_cli)"; TS="$(ts_cli)"
+  echo "${B}Installing mullscale $MULLSCALE_VERSION${N}"
+  if to 5 "$MV" dns get 2>/dev/null | grep -qE 'Block .*: true'; then
+    "$MV" dns set default >/dev/null && echo "✓ Mullvad DNS content blockers turned off (they collide with Tailscale's 100.64.0.0/10)"
+  fi
+  dom="$(to 8 "$TS" status --json 2>/dev/null | json_get MagicDNSSuffix)"
+  as_root /bin/bash "$SRC/libexec/root-install" "$(id -un)" "$dom" || die "install failed"
+  echo; sleep 3; cmd_status
+}
+
+cmd_uninstall() {
+  local s="$SRC"; [ -x "$SHARE/libexec/root-uninstall" ] && s="$SHARE"
+  as_root /bin/bash "$s/libexec/root-uninstall" "$(id -un)"
+}
+
+cmd_fix() {
+  echo "Reloading the firewall guard and relaunching Tailscale..."
+  as_root /bin/launchctl kickstart -k "system/$LABEL_DAEMON" || die "firewall guard not installed (run: mullscale install)"
+  launchctl kickstart -k "gui/$(id -u)/$LABEL_AGENT" 2>/dev/null
+  /bin/bash "$SRC/libexec/watch" --relaunch
+  sleep 3; cmd_status
+}
+
+case "${1:-status}" in
+  status|doctor) cmd_status ;;
+  fix|repair) cmd_fix ;;
+  install|update) cmd_install ;;
+  uninstall|remove) cmd_uninstall ;;
+  logs) tail -n 40 -F "$DAEMON_LOG" "$HOME/Library/Logs/mullscale.log" ;;
+  version|-v|--version) echo "mullscale $MULLSCALE_VERSION" ;;
+  help|-h|--help) sed -n '2,9p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,9p' "$SELF" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

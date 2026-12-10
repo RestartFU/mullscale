@@ -1,0 +1,67 @@
+{
+ "Version": "1.106.4",
+ "TUN": true,
+ "BackendState": "Running",
+ "Self": {
+  "HostName": "mac",
+  "DNSName": "mac.example.ts.net.",
+  "TailscaleIPs": [
+   "100.64.0.10",
+   "fd7a:115c:a1e0::aaaa:bbbb"
+  ],
+  "Online": true
+ },
+ "Health": [],
+ "MagicDNSSuffix": "example.ts.net",
+ "CurrentTailnet": {
+  "Name": "example",
+  "MagicDNSSuffix": "example.ts.net",
+  "MagicDNSEnabled": true
+ },
+ "Peer": {
+  "nodekey:1": {
+   "HostName": "beta",
+   "DNSName": "beta.example.ts.net.",
+   "TailscaleIPs": [
+    "100.64.0.30",
+    "fd7a:115c:a1e0::8"
+   ],
+   "Online": true,
+   "CurAddr": "",
+   "Relay": "sea"
+  },
+  "nodekey:2": {
+   "HostName": "offline-box",
+   "DNSName": "offline-box.example.ts.net.",
+   "TailscaleIPs": [
+    "100.64.0.40",
+    "fd7a:115c:a1e0::3"
+   ],
+   "Online": false,
+   "CurAddr": "",
+   "Relay": "sea"
+  },
+  "nodekey:3": {
+   "HostName": "alpha",
+   "DNSName": "alpha.example.ts.net.",
+   "TailscaleIPs": [
+    "100.64.0.20",
+    "fd7a:115c:a1e0::82"
+   ],
+   "Online": true,
+   "CurAddr": "[2001:db8::1]:41641",
+   "Relay": "sea"
+  },
+  "nodekey:4": {
+   "HostName": "phone",
+   "DNSName": "phone.example.ts.net.",
+   "TailscaleIPs": [
+    "100.64.0.50",
+    "fd7a:115c:a1e0::112"
+   ],
+   "Online": false,
+   "CurAddr": "",
+   "Relay": "sea"
+  }
+ }
+}

@@ -1,0 +1,92 @@
+#!/bin/bash
+# mullscale pfguard: root LaunchDaemon (KeepAlive).
+#
+# Keeps a pf exception for Tailscale's utun loaded in anchor "com.apple/mullscale".
+# The stock /etc/pf.conf evaluates `anchor "com.apple/*"` before the "mullvad"
+# anchor that the Mullvad daemon appends, so these `quick` rules are evaluated
+# before Mullvad's kill switch. They match only on the Tailscale interface, so
+# nothing else can get around Mullvad. /etc/pf.conf is never modified.
+#
+#  - stateless (`no state`): Mullvad flushes pf states on every tunnel change
+#  - `no nat`: stops Mullvad's NAT workaround from rewriting tailnet packets
+#
+# It also keeps /etc/resolver/<tailnet-domain> -> 100.100.100.100 so MagicDNS
+# names resolve while Mullvad owns the system DNS.
+#
+# The loop is cheap (ifconfig + one pfctl read every 2s) and self-heals if
+# anything flushes the anchor or Tailscale moves to a new utun.
+
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=../lib/common.sh
+. "$HERE/lib/common.sh"
+
+INTERVAL=2
+GRACE=120          # keep rules this long after the Tailscale iface loses its addresses
+RULES=/var/run/mullscale.rules
+
+log() { echo "$(date '+%F %T') $*"; }
+
+loaded_ok() {  # do the live rules match exactly the interfaces in $@ ?
+  local live i; live="$(/sbin/pfctl -a "$ANCHOR" -sr 2>/dev/null)"
+  for i in "$@"; do
+    printf '%s\n' "$live" | /usr/bin/grep -qx "pass quick on $i all no state" || return 1
+  done
+  [ "$(printf '%s\n' "$live" | /usr/bin/grep -c '^pass quick on ')" -eq "$#" ]
+}
+
+conf_domain() { /usr/bin/sed -n 's/^TAILNET_DOMAIN=//p' "$CONF" 2>/dev/null | /usr/bin/tr -d '"[:space:]'; }
+
+# Learn the tailnet domain from Tailscale's own scoped resolver, when present.
+detect_domain() {
+  /usr/sbin/scutil --dns 2>/dev/null | /usr/bin/awk '
+    /^resolver #/ { d = "" }
+    $1 == "domain" { d = $3; sub(/\.$/, "", d) }
+    $1 ~ /^nameserver/ && $3 == "100.100.100.100" && d ~ /\.ts\.net$/ { print d; exit }'
+}
+
+ensure_resolver() {
+  local dom; dom="$(conf_domain)"
+  if [ -z "$dom" ]; then
+    dom="$(detect_domain)"
+    valid_domain "$dom" || return 0
+    /bin/mkdir -p "$(dirname "$CONF")"; echo "TAILNET_DOMAIN=$dom" >> "$CONF"; log "learned tailnet domain $dom"
+  fi
+  valid_domain "$dom" || return 0
+  local f="/etc/resolver/$dom" want=$'# managed by mullscale\nnameserver 100.100.100.100'
+  if [ "$(cat "$f" 2>/dev/null)" != "$want" ]; then
+    /bin/mkdir -p /etc/resolver && printf '%s\n' "$want" > "$f" && log "wrote $f"
+  fi
+}
+
+log "pfguard $MULLSCALE_VERSION starting (pid $$)"
+last=""; gone_since=0
+while :; do
+  ifs="$(tailscale_ifaces)"
+  if [ -n "$ifs" ]; then
+    # shellcheck disable=SC2086
+    if [ "$ifs" != "$last" ] || ! loaded_ok $ifs; then
+      # shellcheck disable=SC2086
+      render_rules $ifs > "$RULES"
+      if out="$(/sbin/pfctl -a "$ANCHOR" -f "$RULES" 2>&1)"; then
+        log "pf exception active on: $ifs"
+        echo "$ifs" > "$STATE_IFACES"; last="$ifs"
+      else
+        log "pfctl load FAILED: $(printf '%s' "$out" | /usr/bin/grep -v ALTQ | /usr/bin/tr '\n' ' ')"
+      fi
+    fi
+    gone_since=0
+  elif [ -n "$last" ]; then
+    # Tailscale drops its addresses for a few seconds on every network change
+    # (e.g. Mullvad connecting). Keep the rules through that; they only match
+    # the Tailscale utun. Flush only if it stays gone.
+    [ "$gone_since" -eq 0 ] && gone_since=$(date +%s)
+    if [ $(( $(date +%s) - gone_since )) -ge $GRACE ]; then
+      /sbin/pfctl -a "$ANCHOR" -F rules >/dev/null 2>&1
+      /sbin/pfctl -a "$ANCHOR" -F nat >/dev/null 2>&1
+      log "Tailscale interface gone for ${GRACE}s; exception removed"
+      : > "$STATE_IFACES"; last=""; gone_since=0
+    fi
+  fi
+  ensure_resolver
+  sleep "$INTERVAL"
+done
