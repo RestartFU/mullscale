@@ -50,7 +50,7 @@ tailscale_up() {
     ip $f rule add pref 5250 fwmark $TS_MARK/0xff0000 unreachable
     ip $f rule add pref 5270 lookup 52
   done
-  nft -f $F/linux-tailscale.nft
+  nft -f - < $F/linux-tailscale.nft && nft list table inet ts-mangle >/dev/null || exit 1
 }
 tailscale_down() {
   local f p; ip route flush table 52; ip -6 route flush table 52; nft delete table inet ts-mangle
@@ -63,7 +63,7 @@ mullvad_up() {
     ip $f rule add not fwmark 0x6d6f6c65 lookup 1836018789
     ip $f rule add lookup main suppress_prefixlength 0
   done
-  nft -f $F/linux-mullvad.nft
+  nft -f - < $F/linux-mullvad.nft && nft list table inet mullvad >/dev/null || exit 1
 }
 mullvad_down() {
   local f; for f in -4 -6; do
