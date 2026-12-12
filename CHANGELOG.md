@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Linux support, with systemd or OpenRC (including Gentoo). An nftables table and a routing rule, loaded at boot; no background process.
+- Linux support, with systemd or OpenRC (including Gentoo). An nftables table and a routing rule, loaded at boot; no background process. As on macOS, the installer turns off Mullvad's DNS content blockers.
 
 ## 1.0.1
 Fix: the watcher could relaunch Tailscale over and over on a heavily loaded Mac.

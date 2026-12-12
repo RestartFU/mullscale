@@ -17,9 +17,20 @@ guarded() {
        /^# new generation/ { n++; if (last == "delete") gap = 1 }
        END { exit gap || !n }' "$log"
 }
-for app in mullvad tailscale; do printf '#!/bin/sh\nexit 1\n' > "/usr/bin/$app"; chmod 755 "/usr/bin/$app"; done
+printf '#!/bin/sh\nexit 1\n' > /usr/bin/tailscale
+cat > /usr/bin/mullvad <<'STUB'
+#!/bin/sh
+case "$*" in
+  "dns get") [ -e /run/blockers-off ] || printf 'Block ads: true\nBlock malware: false\nBlock adult content: true\n' ;;
+  "dns set default") touch /run/blockers-off ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod 755 /usr/bin/tailscale /usr/bin/mullvad
 
-bash bin/mullscale install
+out="$(bash bin/mullscale install 2>&1)"; echo "$out"
+t "install turns off Mullvad's content blockers" ls /run/blockers-off
+t "and says how to turn them back on" grep -q "mullvad dns set default --block-ads --block-adult-content" <<<"$out"
 t "exception loaded" loaded
 failed_update() {
   touch /usr/local/share/mullscale/previous

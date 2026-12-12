@@ -100,8 +100,11 @@ mullscale adds one nftables table and one routing rule that let tailnet traffic 
 
 The rules stay in place while Mullvad and Tailscale connect, disconnect and restart, so there is no background
 process: the `mullscale` service (`/etc/systemd/system/mullscale.service` or `/etc/init.d/mullscale`) loads them once
-at boot. If something else clears them (`nft flush ruleset`), run `mullscale fix`. Mullvad's DNS content blockers
-keep working on Linux, and the installer leaves your Mullvad settings alone.
+at boot. If something else clears them (`nft flush ruleset`), run `mullscale fix`.
+
+As on macOS, the installer turns off Mullvad's DNS content blockers. Their servers are at `100.64.0.x`, and Tailscale
+drops their answers, so no website would load by name while Mullvad is connected. It prints the command that turns
+them back on if you uninstall. It leaves your other Mullvad settings alone.
 
 Limits:
 - MagicDNS names resolve while Mullvad is connected only with systemd-resolved. Without it, as on most OpenRC
@@ -126,7 +129,7 @@ Then run the install command above. With your own kernel config, also enable `CO
 
 ## Don'ts
 
-- On macOS, don't turn on Mullvad's DNS content blockers. Filter DNS through Tailscale (e.g. NextDNS) instead.
+- Don't turn on Mullvad's DNS content blockers. Filter DNS through Tailscale (e.g. NextDNS) instead.
 - Don't use a Tailscale exit node and Mullvad for internet traffic at the same time. Pick one.
 - Don't run Homebrew's `tailscaled` and the Tailscale app together.
 

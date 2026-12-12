@@ -27,6 +27,9 @@ cmd_status() {
     ts_ip="$(to 5 "$TS" ip -4 2>/dev/null)"; ok "Tailscale: running (${ts_ip:-?})"
   else bad "Tailscale: not running"; fi
 
+  echo "${B}Settings${N}"
+  check_blockers
+
   echo "${B}Services${N}"
   # Only root can read the firewall, and status must not ask for a password.
   [ "$(id -u)" = 0 ] || as=(sudo -n)
@@ -51,10 +54,21 @@ cmd_status() {
   finish_status "$msig" "$verdict"
 }
 
+# Tailscale's firewall drops packets from 100.64.0.0/10 that arrive outside its own interface,
+# and the answers from Mullvad's content-blocking DNS servers (100.64.0.x) are such packets.
+turn_off_blockers() {
+  local MV flags; MV="$(mullvad_cli)"
+  flags="$(to 5 "$MV" dns get 2>/dev/null | sed -n 's/^Block \(.*\): true$/--block-\1/p' | tr ' \n' '- ')"
+  "$MV" dns set default >/dev/null || die "could not turn off Mullvad's DNS content blockers"
+  echo "✓ Mullvad DNS content blockers turned off: Tailscale blocks their answers, so no website would load."
+  echo "  To turn them back on after uninstalling: mullvad dns set default $flags"
+}
+
 cmd_install() {
   preflight
   echo "${B}Installing mullscale $MULLSCALE_VERSION${N}"
   linux_root /bin/bash "$SRC/libexec/linux-root" install || die "install failed"
+  if blockers_on; then turn_off_blockers; fi
   echo; cmd_status
 }
 

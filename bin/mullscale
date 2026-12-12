@@ -49,6 +49,14 @@ check_mullvad() {
   esac
 }
 
+blockers_on() { to 5 "$(mullvad_cli)" dns get 2>/dev/null | grep -qE 'Block .*: true'; }
+
+check_blockers() {
+  if blockers_on; then
+    bad "Mullvad DNS content blockers are on; their 100.64.0.x servers collide with Tailscale (run: mullscale install)"
+  else ok "Mullvad DNS content blockers off"; fi
+}
+
 cmd_status() {
   local TS MV tsj msig bs ts_ip dom peer peer_dns
   TS="$(ts_cli)"; MV="$(mullvad_cli)"
@@ -67,9 +75,7 @@ cmd_status() {
   else ok "tailscale CLI matches the app ($appv)"; fi
 
   echo "${B}Settings${N}"
-  if to 5 "$MV" dns get 2>/dev/null | grep -qE 'Block .*: true'; then
-    bad "Mullvad DNS content blockers are on; their 100.64.0.x servers collide with Tailscale (run: mullscale install)"
-  else ok "Mullvad DNS content blockers off"; fi
+  check_blockers
 
   local la nc; la="$(sysctl -n vm.loadavg | awk '{print int($2)}')"; nc="$(sysctl -n hw.ncpu)"
   if [ "$la" -gt $((nc * 3)) ]; then warn "Mac is overloaded (load $la on $nc cores); the watcher pauses auto-repair until it calms down"; fi
@@ -119,7 +125,7 @@ cmd_install() {
   local MV TS dom
   MV="$(mullvad_cli)"; TS="$(ts_cli)"
   echo "${B}Installing mullscale $MULLSCALE_VERSION${N}"
-  if to 5 "$MV" dns get 2>/dev/null | grep -qE 'Block .*: true'; then
+  if blockers_on; then
     "$MV" dns set default >/dev/null && echo "✓ Mullvad DNS content blockers turned off (they collide with Tailscale's 100.64.0.0/10)"
   fi
   dom="$(to 8 "$TS" status --json 2>/dev/null | json_get MagicDNSSuffix)"

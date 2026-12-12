@@ -41,6 +41,8 @@ went_only() {
 }
 ping1() { ping -c 1 -W 1 "$@"; }
 dns() { echo x > "/dev/udp/$1/53"; sleep 0.1; }
+# Nothing listens on port 53 there, so an answer is an ICMP error, which makes the second write fail.
+dns_answered() { ! { echo x >&3 && sleep 0.2 && echo x >&3; } 3<>"/dev/udp/$1/53"; }
 from_tailnet() { ip netns exec tailnet ping -c 1 -W 1 -I "$1" "$2"; }
 
 tailscale_up() {
@@ -51,10 +53,10 @@ tailscale_up() {
     ip $f rule add pref 5250 fwmark $TS_MARK/0xff0000 unreachable
     ip $f rule add pref 5270 lookup 52
   done
-  nft -f - < $F/linux-tailscale.nft && nft list table inet ts-mangle >/dev/null || exit 1
+  nft -f - < $F/linux-tailscale.nft && nft list table inet tailscale >/dev/null || exit 1
 }
 tailscale_down() {
-  local f p; ip route flush table 52; ip -6 route flush table 52; nft delete table inet ts-mangle
+  local f p; ip route flush table 52; ip -6 route flush table 52; nft delete table inet tailscale
   for f in -4 -6; do for p in 5210 5250 5270; do ip $f rule del pref $p; done; done
 }
 # Without a pref the kernel puts a new rule first, as it does for Mullvad.
@@ -104,6 +106,7 @@ tunnelled() {
   t "other traffic stays in Mullvad" 0 went_only relay "ip daddr $WEB" ping1 $WEB
   t "tailscaled's own traffic goes through Mullvad" 0 went_only relay "ip daddr $WEB" ping1 -m $TS_MARK $WEB
   t "Mullvad's content-blocking DNS stays in Mullvad" 0 went_only relay "udp dport 53" dns 100.64.0.3
+  t "but Tailscale drops the answers, so install turns it off" 1 dns_answered 100.64.0.3
   t "tailnet clients using this machine as a router stay in Mullvad" 0 went_only relay "ip daddr $WEB2" from_tailnet $PEER4 $WEB2
 }
 
@@ -131,6 +134,7 @@ nowhere() { watch_for "ip daddr $PEER4"; ping1 $PEER4; seen wifi || seen relay; 
 t "tailnet traffic never leaves by another interface" 1 nowhere
 nowhere6() { watch_for "ip6 daddr $PEER6"; ping1 $PEER6; seen wifi || seen relay; }
 t "tailnet IPv6 traffic never leaves by another interface" 1 nowhere6
+t "Mullvad's content-blocking DNS answers again" 0 dns_answered 100.64.0.3
 mullvad_down
 nowhere_dns() { watch_for "udp dport 53"; dns 100.64.0.3; seen wifi || seen relay; }
 t "nor do DNS queries to a tailnet device at one of Mullvad's DNS addresses" 1 nowhere_dns
@@ -151,6 +155,9 @@ sudo_cached
 t "status reads the firewall through a cached sudo login" 0 status_says "firewall table loaded" 0
 sudo_locked
 t "status does not call an unchecked firewall good" 0 status_says "No problems found, but the firewall table was not checked." 0
+stub mullvad "case \$1 in dns) echo 'Block ads: true' ;; *) echo Connected ;; esac"
+t "status reports Mullvad's content-blocking DNS" 0 status_says "content blockers are on" 1
+stub mullvad 'echo Connected'
 sudo_cached; nft delete table inet mullscale
 t "status reports a missing firewall table" 0 status_says "firewall table missing" 1
 
