@@ -1,14 +1,12 @@
 #!/bin/bash
 # Linux tests: load the real exception next to Mullvad's and Tailscale's rules in
 # network namespaces and watch where packets go. Nothing outside them is touched.
-#   usage: test/linux.sh        (re-runs itself in its own namespaces; needs no root)
+#   usage: test/linux.sh        (re-runs itself in an unprivileged user namespace)
 set -u
 cd "$(dirname "$0")/.." || exit 1
-if [ -z "${MULLSCALE_TEST_NS:-}" ]; then
-  as_root=-r; [ "$(id -u)" != 0 ] || as_root=
-  MULLSCALE_TEST_NS=1 exec unshare $as_root -nm /bin/bash "$0"
-fi
-mount -t tmpfs tmpfs /run && mkdir /run/netns || exit 1
+if [ -z "${MULLSCALE_TEST_NS:-}" ]; then MULLSCALE_TEST_NS=1 exec unshare -rnm /bin/bash "$0"; fi
+# The copy is for CI: root inside a user namespace cannot look up absolute paths in another user's home.
+mount -t tmpfs tmpfs /run && mkdir /run/netns && cp -R lib libexec /run || exit 1
 F=test/fixtures
 TS_MARK=524288  # 0x80000; ping only takes decimal
 TS4=100.100.0.1; TS6=fd7a:115c:a1e0::1; PEER4=100.100.0.2; PEER6=fd7a:115c:a1e0::2; WEB=198.51.100.7; WEB2=198.51.100.8
@@ -75,7 +73,7 @@ mullvad_down() {
   done
   nft delete table inet mullvad
 }
-rules() { /bin/bash libexec/linux-root "$1"; }
+rules() { /bin/bash /run/libexec/linux-root "$1"; }
 
 ip link set lo up
 sysctl -qw net.ipv4.conf.all.src_valid_mark=1 net.ipv4.ip_forward=1
