@@ -1,10 +1,13 @@
 #!/bin/bash
 # Linux tests: load the real exception next to Mullvad's and Tailscale's rules in
 # network namespaces and watch where packets go. Nothing outside them is touched.
-#   usage: test/linux.sh        (re-runs itself in an unprivileged user namespace)
+#   usage: test/linux.sh        (re-runs itself in its own namespaces; needs no root)
 set -u
 cd "$(dirname "$0")/.." || exit 1
-if [ -z "${MULLSCALE_TEST_NS:-}" ]; then MULLSCALE_TEST_NS=1 exec unshare -rnm /bin/bash "$0"; fi
+if [ -z "${MULLSCALE_TEST_NS:-}" ]; then
+  as_root=-r; [ "$(id -u)" != 0 ] || as_root=
+  MULLSCALE_TEST_NS=1 exec unshare $as_root -nm /bin/bash "$0"
+fi
 mount -t tmpfs tmpfs /run && mkdir /run/netns || exit 1
 F=test/fixtures
 TS_MARK=524288  # 0x80000; ping only takes decimal
