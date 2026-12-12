@@ -10,6 +10,15 @@ t() { local name=$1; shift; if "$@" >/dev/null 2>&1; then echo "ok   $name"; els
 not() { ! "$@"; }
 # shellcheck disable=SC2329
 loaded() { nft list table inet mullscale && ip rule show pref 5209 | grep -q .; }
+# Runs a command and fails if any change to the ruleset left the table missing.
+# shellcheck disable=SC2329
+guarded() {
+  local log; log="$(mktemp)"
+  nft monitor > "$log" & sleep 1; "$@"; sleep 1; kill $!
+  awk '/^(add|delete) table inet mullscale/ { last = $1 }
+       /^# new generation/ { n++; if (last == "delete") gap = 1 }
+       END { exit gap || !n }' "$log"
+}
 for app in mullvad tailscale; do printf '#!/bin/sh\nexit 1\n' > "/usr/bin/$app"; chmod 755 "/usr/bin/$app"; done
 
 bash bin/mullscale install
@@ -17,6 +26,7 @@ t "exception loaded" loaded
 t "installed files are root's alone to write" not grep -q . <(find /usr/local/share/mullscale ! -user root -o -perm /022 ! -type l)
 /usr/local/bin/mullscale install
 t "reinstall from the installed copy" loaded
+for cmd in install fix; do t "$cmd never unloads the firewall table" guarded /usr/local/bin/mullscale $cmd; done
 nft delete table inet mullscale
 status="$(/usr/local/bin/mullscale status 2>&1)"
 t "status reports the missing firewall table" grep -q "firewall table missing" <<<"$status"

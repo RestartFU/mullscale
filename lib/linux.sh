@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 # Linux versions of the mullscale commands. Sourced by bin/mullscale.
 
+[ "${1:-}" != logs ] || die "mullscale keeps no log on Linux. With systemd, try: journalctl -u mullscale"
+
 linux_root() {
   if [ "$(id -u)" = 0 ]; then "$@"
   elif command -v sudo >/dev/null; then sudo "$@"
@@ -15,20 +17,6 @@ preflight() {
   uses_systemd || command -v rc-service >/dev/null || die "systemd or OpenRC is required."
 }
 
-service_active() {
-  if uses_systemd; then systemctl is-active --quiet mullscale.service
-  else rc-service --quiet mullscale status >/dev/null 2>&1; fi
-}
-
-# Only root can read the firewall, and status must not ask for a password.
-check_firewall() {
-  local as=()
-  [ "$(id -u)" = 0 ] || as=(sudo -n)
-  if ! "${as[@]}" true 2>/dev/null; then warn "firewall table not checked (needs root: sudo mullscale)"
-  elif "${as[@]}" nft list table inet mullscale >/dev/null 2>&1; then ok "firewall table loaded"
-  else bad "firewall table missing (run: mullscale fix)"; fi
-}
-
 cmd_status() {
   local TS msig ts_ip="" peer peer_name
   TS="$(ts_cli)"
@@ -40,8 +28,9 @@ cmd_status() {
   else bad "Tailscale: not running"; fi
 
   echo "${B}Services${N}"
-  if service_active; then ok "mullscale service active"; else bad "mullscale service not active (run: mullscale install)"; fi
-  check_firewall
+  if [ "$(id -u)" != 0 ]; then warn "firewall table not checked (needs root: sudo mullscale)"
+  elif nft list table inet mullscale >/dev/null 2>&1; then ok "firewall table loaded"
+  else bad "firewall table missing (run: mullscale fix)"; fi
   if ip rule show pref 5209 2>/dev/null | grep -q .; then ok "routing rule loaded"; else bad "routing rule missing (run: mullscale fix)"; fi
 
   echo "${B}Live tests${N}"
@@ -55,8 +44,7 @@ cmd_status() {
     if to 5 getent hosts "$peer_name" >/dev/null; then ok "MagicDNS $peer_name"
     else warn "MagicDNS $peer_name does not resolve (it needs systemd-resolved while Mullvad is connected)"; fi
   fi
-  check_internet "$msig"
-  summary
+  finish_status "$msig"
 }
 
 cmd_install() {
@@ -68,14 +56,4 @@ cmd_install() {
 
 cmd_uninstall() { linux_root /bin/bash "$SRC/libexec/linux-root" uninstall; }
 
-cmd_fix() {
-  echo "Reloading the Tailscale exception..."
-  if uses_systemd; then linux_root systemctl restart mullscale.service
-  else linux_root rc-service mullscale restart; fi || die "reload failed (run: mullscale install)"
-  cmd_status
-}
-
-cmd_logs() {
-  uses_systemd || die "OpenRC keeps no log for mullscale; check the system log."
-  journalctl -u mullscale.service -n 40 -f
-}
+cmd_fix() { cmd_install; }

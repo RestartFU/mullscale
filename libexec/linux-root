@@ -1,6 +1,7 @@
 #!/bin/bash
-# Root half of `mullscale install` and `mullscale uninstall` on Linux.
-#   usage: linux-root install|uninstall
+# Root half of mullscale on Linux: install or remove it, and load or unload the firewall
+# and routing exception (the service runs up and down).
+#   usage: linux-root install|uninstall|up|down
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=../lib/common.sh
@@ -10,9 +11,70 @@ SRC="$(cd "$(dirname "$0")/.." && pwd)"
 UNIT=/etc/systemd/system/mullscale.service
 INITD=/etc/init.d/mullscale
 
+# Mullvad's own split-tunnel marks (talpid-core): its firewall accepts this exact
+# conntrack mark, and its routing rule skips packets carrying this packet mark.
+CT_MARK=0x00000f41
+FWMARK=0x6d6f6c65
+MULLVAD_TABLE=1836018789
+TS_FWMARK=0x80000/0xff0000
+
+# tailscaled marks its own packets so that its rule 5210 sends them out the physical
+# default route, where Mullvad's kill switch rejects them. Ask Mullvad's table first.
+# That table is empty while Mullvad is disconnected, so the lookup then falls through.
+transport_rule() { ip "$1" rule "$2" pref 5209 fwmark "$TS_FWMARK" lookup "$MULLVAD_TABLE"; }
+remove_transport_rules() {
+  local family
+  for family in -4 -6; do
+    while transport_rule "$family" del 2>/dev/null; do :; done
+  done
+}
+
+# Replaces a loaded table in one transaction, so tailnet traffic is never unguarded.
+# "mangle + 5" must stay after Tailscale's connmark save/restore (mangle), which
+# overwrites bits of the conntrack mark, and before Mullvad's filter chains (filter).
+load_firewall() {
+  nft -f - <<RULES
+table inet mullscale
+delete table inet mullscale
+table inet mullscale {
+  chain output {
+    type route hook output priority mangle + 5; policy accept;
+    oifname "wg0-mullvad" ip daddr 100.64.0.0/26 meta l4proto { tcp, udp } th dport 53 accept comment "Mullvad's content-blocking DNS"
+    ip daddr 100.64.0.0/10 ct mark set $CT_MARK meta mark set $FWMARK
+    ip6 daddr fd7a:115c:a1e0::/48 ct mark set $CT_MARK meta mark set $FWMARK
+  }
+  chain prerouting {
+    type filter hook prerouting priority mangle + 5; policy accept;
+    iifname "tailscale0" fib daddr type local ct mark set $CT_MARK meta mark set $FWMARK
+  }
+  chain postrouting {
+    type filter hook postrouting priority filter; policy accept;
+    oifname { "lo", "tailscale0" } accept
+    ip daddr 100.64.0.0/10 meta mark $FWMARK drop
+    ip6 daddr fd7a:115c:a1e0::/48 meta mark $FWMARK drop
+  }
+}
+RULES
+}
+
+# The IPv4 rule goes last: `mullscale status` takes it as proof that the rest loaded.
+up() {
+  load_firewall
+  remove_transport_rules
+  if [ -e /proc/net/if_inet6 ]; then transport_rule -6 add; fi
+  transport_rule -4 add
+}
+
+down() {
+  remove_transport_rules
+  nft delete table inet mullscale 2>/dev/null || true
+}
+
 install_service() { sed "s#__SHARE__#$SHARE#g" "$SHARE/linux/$1" > "$2"; chmod "$3" "$2"; }
 
 case "${1:-}" in
+  up) up ;;
+  down) down ;;
   install)
     if [ "$SRC" != "$SHARE" ]; then
       rm -rf "$SHARE.new"; mkdir -p "$SHARE.new"
@@ -21,15 +83,16 @@ case "${1:-}" in
     fi
     chown -R root:root "$SHARE"; chmod -R u=rwX,go=rX "$SHARE"
     mkdir -p "$PREFIX/bin"; ln -sf "$SHARE/bin/mullscale" "$PREFIX/bin/mullscale"
+    # Not a service restart: its stop would remove the rules first.
+    up
     if uses_systemd; then
       install_service mullscale.service "$UNIT" 644
       systemctl daemon-reload
-      systemctl enable --quiet mullscale.service
-      systemctl restart mullscale.service
+      systemctl enable --quiet --now mullscale.service
     else
       install_service mullscale.initd "$INITD" 755
       rc-update --quiet add mullscale default
-      rc-service mullscale restart
+      rc-service --ifstopped mullscale start
     fi ;;
   uninstall)
     if uses_systemd; then
@@ -40,8 +103,8 @@ case "${1:-}" in
       rc-update --quiet del mullscale default || true
       rm -f "$INITD"
     fi
-    /bin/bash "$SRC/libexec/linux-rules" down
+    down
     rm -f "$PREFIX/bin/mullscale"; rm -rf "$SHARE"
     echo "✓ mullscale removed (Mullvad and Tailscale settings untouched)" ;;
-  *) echo "usage: linux-root install|uninstall" >&2; exit 2 ;;
+  *) echo "usage: linux-root install|uninstall|up|down" >&2; exit 2 ;;
 esac

@@ -11,12 +11,12 @@ depend() {
 
 start() {
 	ebegin "Loading the Tailscale exception for Mullvad"
-	/bin/bash "__SHARE__/libexec/linux-rules" up
+	/bin/bash "__SHARE__/libexec/linux-root" up
 	eend $?
 }
 
 stop() {
 	ebegin "Removing the Tailscale exception for Mullvad"
-	/bin/bash "__SHARE__/libexec/linux-rules" down
+	/bin/bash "__SHARE__/libexec/linux-root" down
 	eend $?
 }

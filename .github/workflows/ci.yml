@@ -30,11 +30,6 @@ jobs:
         run: sudo bash test/linux.sh
       - name: install with systemd
         run: sudo CI=true bash test/linux-install.sh
-
-  gentoo:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
       - name: firewall, routing and install tests with OpenRC
         run: |
           docker run --rm --privileged -e CI=true -v "$PWD:/src:ro" -w /src gentoo/stage3:amd64-openrc bash -euc '

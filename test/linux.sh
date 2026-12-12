@@ -72,7 +72,7 @@ mullvad_down() {
   done
   nft delete table inet mullvad
 }
-rules() { /bin/bash libexec/linux-rules "$1"; }
+rules() { /bin/bash libexec/linux-root "$1"; }
 
 ip link set lo up
 sysctl -qw net.ipv4.conf.all.src_valid_mark=1 net.ipv4.ip_forward=1
@@ -109,6 +109,12 @@ tunnelled() {
 echo "# Mullvad disconnected"
 t "rules load" 0 rules up
 t "rules load twice" 0 rules up
+failed_reload() {
+  # shellcheck disable=SC2329  # linux-root calls it
+  nft() { [ "$1" != -f ] && command nft "$@"; }; export -f nft
+  rules up; unset -f nft; nft list table inet mullscale
+}
+t "a failed reload keeps the loaded firewall table" 0 failed_reload
 checks
 t "other traffic is untouched" 0 went_only wifi "ip daddr $WEB" ping1 $WEB
 echo "# Mullvad connects after mullscale"
@@ -124,7 +130,10 @@ nowhere() { watch_for "ip daddr $PEER4"; ping1 $PEER4; seen wifi || seen relay; 
 t "tailnet traffic never leaves by another interface" 1 nowhere
 nowhere6() { watch_for "ip6 daddr $PEER6"; ping1 $PEER6; seen wifi || seen relay; }
 t "tailnet IPv6 traffic never leaves by another interface" 1 nowhere6
-tailscale_up
+mullvad_down
+nowhere_dns() { watch_for "udp dport 53"; dns 100.64.0.3; seen wifi || seen relay; }
+t "nor do DNS queries to a tailnet device at one of Mullvad's DNS addresses" 1 nowhere_dns
+mullvad_up; tailscale_up
 
 echo "# uninstall"
 rules down

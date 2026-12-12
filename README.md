@@ -40,7 +40,7 @@ All good.
 | `mullscale fix` | Repair now: reload the firewall exception and relaunch Tailscale |
 | `mullscale install` | Install, update, or repair (idempotent) |
 | `mullscale uninstall` | Remove everything |
-| `mullscale logs` | Follow both service logs |
+| `mullscale logs` | Follow both service logs (macOS) |
 
 ## Requirements
 
@@ -94,21 +94,22 @@ See [SECURITY.md](SECURITY.md) for details.
 Works with systemd and OpenRC. You need the Mullvad app, Tailscale, bash, `nft` (nftables) and `ip` (iproute2).
 The install command and the CLI are the same as on macOS.
 
-| Symptom | Root cause | Fix |
-|---|---|---|
-| Tailnet IPs time out whenever Mullvad is on, in both directions | Mullvad's routing rule comes before Tailscale's, so tailnet packets go into Mullvad's tunnel. Its firewall drops incoming ones. | An nftables table, `inet mullscale`, gives tailnet packets the marks Mullvad uses for its own [split tunneling](https://github.com/mullvad/mullvadvpn-app/blob/main/docs/split-tunneling.md). Marked packets that would leave by any interface other than `tailscale0` are dropped. |
-| Tailscale is offline when Mullvad connected before it started | Tailscale sends its own packets to the physical interface, where Mullvad's kill switch blocks them | One routing rule (priority 5209) sends them through Mullvad instead |
+Without mullscale, Mullvad's routing rule sends tailnet packets into its tunnel and its kill switch blocks Tailscale.
+mullscale adds one nftables table and one routing rule that let tailnet traffic past, and only through `tailscale0`.
+[SECURITY.md](SECURITY.md#linux) describes them.
 
 The rules stay in place while Mullvad and Tailscale connect, disconnect and restart, so there is no background
-process: the `mullscale` service loads them once at boot. If something else clears them (`nft flush ruleset`), run
-`mullscale fix`. Mullvad's DNS content blockers keep working on Linux, and the installer leaves your Mullvad
-settings alone.
+process: the `mullscale` service (`/etc/systemd/system/mullscale.service` or `/etc/init.d/mullscale`) loads them once
+at boot. If something else clears them (`nft flush ruleset`), run `mullscale fix`. Mullvad's DNS content blockers
+keep working on Linux, and the installer leaves your Mullvad settings alone.
 
 Limits:
 - MagicDNS names resolve while Mullvad is connected only with systemd-resolved. Without it, as on most OpenRC
   systems, both apps want `/etc/resolv.conf`; use tailnet IPs.
 - Subnet routes and exit nodes don't work while Mullvad is connected; that traffic stays in Mullvad. The same goes
   for containers that reach the tailnet through this machine.
+- DNS queries sent directly to a tailnet device at `100.64.0.0`-`100.64.0.63` don't reach it while Mullvad is
+  connected: Mullvad's DNS content blockers use those addresses.
 - Tailscale's interface must have its default name, `tailscale0`.
 
 ### Gentoo
@@ -122,14 +123,6 @@ rc-update add mullvad-daemon default && rc-update add tailscale default   # Open
 
 Then run the install command above. With your own kernel config, also enable `CONFIG_NFT_FIB_INET`,
 `CONFIG_NFT_CT`, `CONFIG_NFT_MASQ`, `CONFIG_IP_MULTIPLE_TABLES` and, with IPv6, `CONFIG_IPV6_MULTIPLE_TABLES`.
-
-### What gets installed on Linux
-
-| Path | Purpose |
-|---|---|
-| `/usr/local/share/mullscale/` | root-owned copy of the tool |
-| `/usr/local/bin/mullscale` | the CLI |
-| `/etc/systemd/system/mullscale.service` or `/etc/init.d/mullscale` | loads the rules at boot |
 
 ## Don'ts
 
@@ -166,7 +159,7 @@ shellcheck -x -s bash bin/mullscale libexec/* lib/*.sh linux/mullscale.initd ins
 ./bin/mullscale install                # install from your checkout
 ```
 
-Bug reports are welcome. Please include `mullscale` output, `mullscale logs`, and your macOS, Mullvad
+Bug reports are welcome. Please include `mullscale` output, `mullscale logs` (macOS), and your OS, Mullvad
 and Tailscale versions, with tailnet names and IPs redacted.
 
 ## Credits
