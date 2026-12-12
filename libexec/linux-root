@@ -1,0 +1,46 @@
+#!/bin/bash
+# Root half of `mullscale install` and `mullscale uninstall` on Linux.
+#   usage: linux-root install|uninstall
+set -euo pipefail
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=../lib/common.sh
+. "$SRC/lib/common.sh"
+
+[ "$(id -u)" = 0 ] || { echo "linux-root must run as root (use: mullscale install)" >&2; exit 1; }
+UNIT=/etc/systemd/system/mullscale.service
+INITD=/etc/init.d/mullscale
+
+install_service() { sed "s#__SHARE__#$SHARE#g" "$SHARE/linux/$1" > "$2"; chmod "$3" "$2"; }
+
+case "${1:-}" in
+  install)
+    if [ "$SRC" != "$SHARE" ]; then
+      rm -rf "$SHARE"; mkdir -p "$SHARE"
+      cp -R "$SRC/bin" "$SRC/lib" "$SRC/libexec" "$SRC/linux" "$SHARE/"
+    fi
+    chown -R root:root "$SHARE"; chmod -R u=rwX,go=rX "$SHARE"
+    mkdir -p "$PREFIX/bin"; ln -sf "$SHARE/bin/mullscale" "$PREFIX/bin/mullscale"
+    if uses_systemd; then
+      install_service mullscale.service "$UNIT" 644
+      systemctl daemon-reload
+      systemctl enable --quiet mullscale.service
+      systemctl restart mullscale.service
+    else
+      install_service mullscale.initd "$INITD" 755
+      rc-update --quiet add mullscale default
+      rc-service mullscale restart
+    fi ;;
+  uninstall)
+    if uses_systemd; then
+      systemctl disable --quiet --now mullscale.service || true
+      rm -f "$UNIT"; systemctl daemon-reload
+    else
+      rc-service --ifstarted mullscale stop || true
+      rc-update --quiet del mullscale default || true
+      rm -f "$INITD"
+    fi
+    /bin/bash "$SRC/libexec/linux-rules" down
+    rm -f "$PREFIX/bin/mullscale"; rm -rf "$SHARE"
+    echo "✓ mullscale removed (Mullvad and Tailscale settings untouched)" ;;
+  *) echo "usage: linux-root install|uninstall" >&2; exit 2 ;;
+esac

@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Linux support, with systemd or OpenRC (including Gentoo). An nftables table and a routing rule, loaded at boot; no background process.
+
 ## 1.0.1
 Fix: the watcher could relaunch Tailscale over and over on a heavily loaded Mac.
 - A slow or timed-out `mullvad status` is no longer treated as a Mullvad reconnect.

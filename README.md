@@ -1,6 +1,6 @@
 # mullscale
 
-**Run the Mullvad VPN app and Tailscale at the same time on macOS.**
+**Run the Mullvad VPN app and Tailscale at the same time on macOS and Linux.**
 Your internet traffic goes through Mullvad and your tailnet keeps working. That holds through
 connects, disconnects, relay switches, sleep/wake, and reboots, with nothing to babysit.
 
@@ -8,7 +8,7 @@ connects, disconnects, relay switches, sleep/wake, and reboots, with nothing to 
 curl -fsSL https://raw.githubusercontent.com/wiztek-llc/mullscale/main/install.sh | bash
 ```
 
-It asks for your password once (to install a firewall exception), then prints a health check:
+It asks for your password once (to install a firewall exception), then prints a health check. On macOS:
 
 ```
 Apps
@@ -43,6 +43,8 @@ All good.
 | `mullscale logs` | Follow both service logs |
 
 ## Requirements
+
+For Linux, see [Linux](#linux).
 
 - macOS 13 or newer (tested on macOS 26/27, Apple Silicon)
 - The [Mullvad VPN app](https://mullvad.net/download), **2026.x or newer recommended**
@@ -87,9 +89,51 @@ See [SECURITY.md](SECURITY.md) for details.
 | Mullvad relay switch | 11.5 s (it heals itself) |
 | Tailscale started before Mullvad (boot race) | ~20 s after Mullvad connects (the watcher relaunches Tailscale) |
 
+## Linux
+
+Works with systemd and OpenRC. You need the Mullvad app, Tailscale, bash, `nft` (nftables) and `ip` (iproute2).
+The install command and the CLI are the same as on macOS.
+
+| Symptom | Root cause | Fix |
+|---|---|---|
+| Tailnet IPs time out whenever Mullvad is on, in both directions | Mullvad's routing rule comes before Tailscale's, so tailnet packets go into Mullvad's tunnel. Its firewall drops incoming ones. | An nftables table, `inet mullscale`, gives tailnet packets the marks Mullvad uses for its own [split tunneling](https://github.com/mullvad/mullvadvpn-app/blob/main/docs/split-tunneling.md). Marked packets that would leave by any interface other than `tailscale0` are dropped. |
+| Tailscale is offline when Mullvad connected before it started | Tailscale sends its own packets to the physical interface, where Mullvad's kill switch blocks them | One routing rule (priority 5209) sends them through Mullvad instead |
+
+The rules stay in place while Mullvad and Tailscale connect, disconnect and restart, so there is no background
+process: the `mullscale` service loads them once at boot. If something else clears them (`nft flush ruleset`), run
+`mullscale fix`. Mullvad's DNS content blockers keep working on Linux, and the installer leaves your Mullvad
+settings alone.
+
+Limits:
+- MagicDNS names resolve while Mullvad is connected only with systemd-resolved. Without it, as on most OpenRC
+  systems, both apps want `/etc/resolv.conf`; use tailnet IPs.
+- Subnet routes and exit nodes don't work while Mullvad is connected; that traffic stays in Mullvad. The same goes
+  for containers that reach the tailnet through this machine.
+- Tailscale's interface must have its default name, `tailscale0`.
+
+### Gentoo
+
+Mullvad is in the [GURU](https://wiki.gentoo.org/wiki/Project:GURU) overlay:
+
+```bash
+emerge --ask net-vpn/mullvadvpn-app net-vpn/tailscale net-firewall/nftables sys-apps/iproute2
+rc-update add mullvad-daemon default && rc-update add tailscale default   # OpenRC
+```
+
+Then run the install command above. With your own kernel config, also enable `CONFIG_NFT_FIB_INET`,
+`CONFIG_NFT_CT`, `CONFIG_NFT_MASQ` and `CONFIG_IP_MULTIPLE_TABLES`.
+
+### What gets installed on Linux
+
+| Path | Purpose |
+|---|---|
+| `/usr/local/share/mullscale/` | root-owned copy of the tool |
+| `/usr/local/bin/mullscale` | the CLI |
+| `/etc/systemd/system/mullscale.service` or `/etc/init.d/mullscale` | loads the rules at boot |
+
 ## Don'ts
 
-- Don't turn on Mullvad's DNS content blockers. Filter DNS through Tailscale (e.g. NextDNS) instead.
+- On macOS, don't turn on Mullvad's DNS content blockers. Filter DNS through Tailscale (e.g. NextDNS) instead.
 - Don't use a Tailscale exit node and Mullvad for internet traffic at the same time. Pick one.
 - Don't run Homebrew's `tailscaled` and the Tailscale app together.
 
@@ -117,7 +161,8 @@ with no conflicts at all.
 ```bash
 bash test/run.sh                       # unit tests (no root, no network)
 MULLSCALE_TEST_PF=1 bash test/run.sh   # also load the anchor into real pf (needs sudo)
-shellcheck -s bash bin/mullscale libexec/* lib/common.sh install.sh test/run.sh
+bash test/linux.sh                     # Linux firewall and routing tests (no root)
+shellcheck -x -s bash bin/mullscale libexec/* lib/*.sh linux/mullscale.initd install.sh test/*.sh
 ./bin/mullscale install                # install from your checkout
 ```
 

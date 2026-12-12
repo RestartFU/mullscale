@@ -1,0 +1,33 @@
+#!/bin/bash
+# Installs and uninstalls mullscale on this machine with its real init system (CI only, needs root).
+# Mullvad and Tailscale are stand-ins that only exist.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+[ "${CI:-}" = true ] || { echo "this changes the machine it runs on; CI only" >&2; exit 1; }
+fail=0
+t() { local name=$1; shift; if "$@" >/dev/null 2>&1; then echo "ok   $name"; else echo "FAIL $name"; fail=1; fi; }
+# shellcheck disable=SC2329  # t calls it
+not() { ! "$@"; }
+# shellcheck disable=SC2329
+loaded() { nft list table inet mullscale && ip rule show pref 5209 | grep -q .; }
+for app in mullvad tailscale; do printf '#!/bin/sh\nexit 1\n' > "/usr/bin/$app"; chmod 755 "/usr/bin/$app"; done
+
+bash bin/mullscale install
+t "exception loaded" loaded
+t "installed files are root's alone to write" not grep -q . <(find /usr/local/share/mullscale ! -user root -o -perm /022 ! -type l)
+/usr/local/bin/mullscale install
+t "reinstall from the installed copy" loaded
+nft delete table inet mullscale
+/usr/local/bin/mullscale fix
+t "fix reloads it" loaded
+if [ -d /run/systemd/system ]; then
+  t "unit file is valid" systemd-analyze verify /etc/systemd/system/mullscale.service
+  t "starts at boot" systemctl is-enabled mullscale.service
+else
+  t "starts at boot" grep -q mullscale <(rc-update show default)
+fi
+/usr/local/bin/mullscale uninstall
+t "uninstall unloads it" not loaded
+t "uninstall removes every file" not ls -d /usr/local/share/mullscale /usr/local/bin/mullscale /etc/systemd/system/mullscale.service /etc/init.d/mullscale
+t "uninstall removes the routing rules" not grep -q 5209: <(ip rule; ip -6 rule)
+exit $fail

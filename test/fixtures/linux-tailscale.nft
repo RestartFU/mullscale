@@ -1,0 +1,11 @@
+# Tailscale 1.106's connmark save/restore, from util/linuxfw/nftables_runner.go.
+table inet ts-mangle {
+  chain prerouting {
+    type filter hook prerouting priority mangle; policy accept;
+    ct state established,related ct mark & 0x00ff0000 != 0 meta mark set ct mark & 0x00ff0000
+  }
+  chain output {
+    type filter hook output priority mangle; policy accept;
+    ct state new meta mark & 0x00ff0000 != 0 ct mark set meta mark & 0x00ff0000
+  }
+}

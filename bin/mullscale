@@ -1,5 +1,5 @@
 #!/bin/bash
-# mullscale: run the Mullvad VPN app and Tailscale together on macOS.
+# mullscale: run the Mullvad VPN app and Tailscale together on macOS and Linux.
 #
 #   mullscale [status]   health check of everything
 #   mullscale fix        repair now: reload the firewall exception + relaunch Tailscale
@@ -39,6 +39,32 @@ preflight() {
   [ -n "$(ts_cli)" ] || die "Tailscale not found. Install it from https://tailscale.com/download/mac"
 }
 
+# $1: first line of `mullvad status`
+check_mullvad() {
+  case "$1" in
+    Connected*) ok "Mullvad: connected" ;;
+    Disconnected*) warn "Mullvad: disconnected" ;;
+    "") bad "Mullvad: daemon not responding" ;;
+    *) bad "Mullvad: $1" ;;
+  esac
+}
+
+check_internet() {
+  local me; me="$(curl -s -m 8 https://am.i.mullvad.net/connected 2>/dev/null)"
+  case "$me" in
+    *"are connected"*) local srv="${me#*server }"; ok "internet goes through Mullvad (${srv%%)*})" ;;
+    *"not connected"*)
+      case "$1" in Connected*) bad "traffic is NOT going through Mullvad" ;; *) warn "internet goes through your ISP (Mullvad is disconnected)" ;; esac ;;
+    *) bad "internet unreachable" ;;
+  esac
+}
+
+summary() {
+  echo
+  if [ $FAILS -eq 0 ]; then echo "${G}${B}All good.${N}"; else echo "${R}${B}$FAILS problem(s).${N} Try: ${B}mullscale fix${N}"; fi
+  return $FAILS
+}
+
 cmd_status() {
   local TS MV tsj msig bs ts_ip dom peer peer_dns
   TS="$(ts_cli)"; MV="$(mullvad_cli)"
@@ -48,12 +74,7 @@ cmd_status() {
   msig="$(to 5 "$MV" status 2>/dev/null | head -1)"
 
   echo "${B}Apps${N}"
-  case "$msig" in
-    Connected*) ok "Mullvad: connected" ;;
-    Disconnected*) warn "Mullvad: disconnected" ;;
-    "") bad "Mullvad: daemon not responding" ;;
-    *) bad "Mullvad: $msig" ;;
-  esac
+  check_mullvad "$msig"
   if [ "$bs" = Running ]; then ok "Tailscale: running (${ts_ip:-?})"; else bad "Tailscale: $bs"; fi
   local appv cliv
   appv="$(to 5 "$TS" version 2>/dev/null | head -1)"; cliv="$(to 5 tailscale version 2>/dev/null | head -1)"
@@ -92,16 +113,8 @@ cmd_status() {
     if [ -n "$r" ]; then ok "MagicDNS $peer_dns → $r"; else bad "MagicDNS $peer_dns does not resolve"; fi
   fi
   if dscacheutil -q host -a name mullvad.net 2>/dev/null | grep -q ip_address; then ok "public DNS works"; else bad "public DNS broken"; fi
-  local me; me="$(curl -s -m 8 https://am.i.mullvad.net/connected 2>/dev/null)"
-  case "$me" in
-    *"are connected"*) local srv="${me#*server }"; ok "internet goes through Mullvad (${srv%%)*})" ;;
-    *"not connected"*)
-      case "$msig" in Connected*) bad "traffic is NOT going through Mullvad" ;; *) warn "internet goes through your ISP (Mullvad is disconnected)" ;; esac ;;
-    *) bad "internet unreachable" ;;
-  esac
-  echo
-  if [ $FAILS -eq 0 ]; then echo "${G}${B}All good.${N}"; else echo "${R}${B}$FAILS problem(s).${N} Try: ${B}mullscale fix${N}"; fi
-  return $FAILS
+  check_internet "$msig"
+  summary
 }
 
 cmd_install() {
@@ -130,12 +143,17 @@ cmd_fix() {
   sleep 3; cmd_status
 }
 
+cmd_logs() { tail -n 40 -F "$DAEMON_LOG" "$HOME/Library/Logs/mullscale.log"; }
+
+# shellcheck source=../lib/linux.sh
+if [ "$(uname -s)" = Linux ]; then . "$SRC/lib/linux.sh"; fi
+
 case "${1:-status}" in
   status|doctor) cmd_status ;;
   fix|repair) cmd_fix ;;
   install|update) cmd_install ;;
   uninstall|remove) cmd_uninstall ;;
-  logs) tail -n 40 -F "$DAEMON_LOG" "$HOME/Library/Logs/mullscale.log" ;;
+  logs) cmd_logs ;;
   version|-v|--version) echo "mullscale $MULLSCALE_VERSION" ;;
   help|-h|--help) sed -n '2,9p' "$SELF" | sed 's/^# \{0,1\}//' ;;
   *) sed -n '2,9p' "$SELF" | sed 's/^# \{0,1\}//'; exit 2 ;;
