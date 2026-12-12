@@ -18,7 +18,7 @@ preflight() {
 }
 
 cmd_status() {
-  local TS msig ts_ip="" peer peer_name
+  local TS msig ts_ip="" peer peer_name as=() verdict=""
   TS="$(ts_cli)"
   msig="$(to 5 "$(mullvad_cli)" status 2>/dev/null | head -1)"
   echo "${B}Apps${N}"
@@ -28,8 +28,12 @@ cmd_status() {
   else bad "Tailscale: not running"; fi
 
   echo "${B}Services${N}"
-  if [ "$(id -u)" != 0 ]; then warn "firewall table not checked (needs root: sudo mullscale)"
-  elif nft list table inet mullscale >/dev/null 2>&1; then ok "firewall table loaded"
+  # Only root can read the firewall, and status must not ask for a password.
+  [ "$(id -u)" = 0 ] || as=(sudo -n)
+  if ! "${as[@]}" true 2>/dev/null; then
+    warn "firewall table not checked (needs root: sudo mullscale)"
+    verdict="No problems found, but the firewall table was not checked."
+  elif "${as[@]}" nft list table inet mullscale >/dev/null 2>&1; then ok "firewall table loaded"
   else bad "firewall table missing (run: mullscale fix)"; fi
   if ip rule show pref 5209 2>/dev/null | grep -q .; then ok "routing rule loaded"; else bad "routing rule missing (run: mullscale fix)"; fi
 
@@ -44,7 +48,7 @@ cmd_status() {
     if to 5 getent hosts "$peer_name" >/dev/null; then ok "MagicDNS $peer_name"
     else warn "MagicDNS $peer_name does not resolve (it needs systemd-resolved while Mullvad is connected)"; fi
   fi
-  finish_status "$msig"
+  finish_status "$msig" "$verdict"
 }
 
 cmd_install() {
@@ -56,4 +60,7 @@ cmd_install() {
 
 cmd_uninstall() { linux_root /bin/bash "$SRC/libexec/linux-root" uninstall; }
 
-cmd_fix() { cmd_install; }
+cmd_fix() {
+  linux_root /bin/bash "$SHARE/libexec/linux-root" up || die "reload failed (run: mullscale install)"
+  cmd_status
+}

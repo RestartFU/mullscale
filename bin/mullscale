@@ -101,7 +101,7 @@ cmd_status() {
 }
 
 finish_status() {
-  local msig=$1
+  local msig=$1 verdict="${2:-All good.}"
   local me; me="$(curl -s -m 8 https://am.i.mullvad.net/connected 2>/dev/null)"
   case "$me" in
     *"are connected"*) local srv="${me#*server }"; ok "internet goes through Mullvad (${srv%%)*})" ;;
@@ -110,7 +110,7 @@ finish_status() {
     *) bad "internet unreachable" ;;
   esac
   echo
-  if [ $FAILS -eq 0 ]; then echo "${G}${B}All good.${N}"; else echo "${R}${B}$FAILS problem(s).${N} Try: ${B}mullscale fix${N}"; fi
+  if [ $FAILS -eq 0 ]; then echo "${G}${B}$verdict${N}"; else echo "${R}${B}$FAILS problem(s).${N} Try: ${B}mullscale fix${N}"; fi
   return $FAILS
 }
 

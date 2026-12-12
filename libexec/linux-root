@@ -58,11 +58,15 @@ RULES
 }
 
 # The IPv4 rule goes last: `mullscale status` takes it as proof that the rest loaded.
+add_transport_rules() {
+  if [ -e /proc/net/if_inet6 ]; then transport_rule -6 add || return; fi
+  transport_rule -4 add
+}
+
 up() {
   load_firewall
   remove_transport_rules
-  if [ -e /proc/net/if_inet6 ]; then transport_rule -6 add; fi
-  transport_rule -4 add
+  add_transport_rules || { down; return 1; }
 }
 
 down() {
@@ -79,9 +83,9 @@ case "${1:-}" in
     if [ "$SRC" != "$SHARE" ]; then
       rm -rf "$SHARE.new"; mkdir -p "$SHARE.new"
       cp -R "$SRC/bin" "$SRC/lib" "$SRC/libexec" "$SRC/linux" "$SHARE.new/"
+      chown -R root:root "$SHARE.new"; chmod -R u=rwX,go=rX "$SHARE.new"
       rm -rf "$SHARE"; mv "$SHARE.new" "$SHARE"
     fi
-    chown -R root:root "$SHARE"; chmod -R u=rwX,go=rX "$SHARE"
     mkdir -p "$PREFIX/bin"; ln -sf "$SHARE/bin/mullscale" "$PREFIX/bin/mullscale"
     # Not a service restart: its stop would remove the rules first.
     up

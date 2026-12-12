@@ -6,7 +6,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 if [ -z "${MULLSCALE_TEST_NS:-}" ]; then MULLSCALE_TEST_NS=1 exec unshare -rnm /bin/bash "$0"; fi
 # The copy is for CI: root inside a user namespace cannot look up absolute paths in another user's home.
-mount -t tmpfs tmpfs /run && mkdir /run/netns && cp -R lib libexec /run || exit 1
+mount -t tmpfs tmpfs /run && mkdir /run/netns && cp -R bin lib libexec /run || exit 1
 F=test/fixtures
 TS_MARK=524288  # 0x80000; ping only takes decimal
 TS4=100.100.0.1; TS6=fd7a:115c:a1e0::1; PEER4=100.100.0.2; PEER6=fd7a:115c:a1e0::2; WEB=198.51.100.7; WEB2=198.51.100.8
@@ -136,10 +136,36 @@ nowhere_dns() { watch_for "udp dport 53"; dns 100.64.0.3; seen wifi || seen rela
 t "nor do DNS queries to a tailnet device at one of Mullvad's DNS addresses" 1 nowhere_dns
 mullvad_up; tailscale_up
 
+echo "# status"
+mkdir /run/stubs
+stub() { printf '#!/bin/bash\n%s\n' "$2" > "/run/stubs/$1"; chmod 755 "/run/stubs/$1"; }
+stub id 'echo 1000'
+stub mullvad 'echo Connected'
+stub tailscale "case \$1 in ip) echo $TS4 ;; esac"
+stub curl 'echo "You are connected to Mullvad (server test)."'
+sudo_cached() { stub sudo 'shift; exec "$@"'; }
+sudo_locked() { stub sudo 'exit 1'; }
+# status_says <text> <exit>
+status_says() { local out rc; out="$(PATH="/run/stubs:$PATH" /bin/bash /run/bin/mullscale status)"; rc=$?; echo "$out"; [ $rc = "$2" ] && grep -q "$1" <<<"$out"; }
+sudo_cached
+t "status reads the firewall through a cached sudo login" 0 status_says "firewall table loaded" 0
+sudo_locked
+t "status does not call an unchecked firewall good" 0 status_says "No problems found, but the firewall table was not checked." 0
+sudo_cached; nft delete table inet mullscale
+t "status reports a missing firewall table" 0 status_says "firewall table missing" 1
+
 echo "# uninstall"
+rules up
 rules down
 t "the firewall table is gone" 1 nft list table inet mullscale
 t "the routing rules are gone" 1 grep -q 5209: <(ip rule; ip -6 rule)
+no_ipv6_rules() {
+  # shellcheck disable=SC2329  # linux-root calls it
+  ip() { [ "$1 $2 $3" != "-6 rule add" ] && command ip "$@"; }; export -f ip
+  ! rules up; local failed=$?; unset -f ip
+  [ $failed = 0 ] && ! nft list table inet mullscale && ! grep 5209: <(ip rule; ip -6 rule)
+}
+t "a load that fails for lack of IPv6 routing rules leaves nothing behind" 0 no_ipv6_rules
 
 # shellcheck source=../lib/common.sh
 . lib/common.sh
