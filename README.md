@@ -121,7 +121,7 @@ rc-update add mullvad-daemon default && rc-update add tailscale default   # Open
 ```
 
 Then run the install command above. With your own kernel config, also enable `CONFIG_NFT_FIB_INET`,
-`CONFIG_NFT_CT`, `CONFIG_NFT_MASQ` and `CONFIG_IP_MULTIPLE_TABLES`.
+`CONFIG_NFT_CT`, `CONFIG_NFT_MASQ`, `CONFIG_IP_MULTIPLE_TABLES` and, with IPv6, `CONFIG_IPV6_MULTIPLE_TABLES`.
 
 ### What gets installed on Linux
 

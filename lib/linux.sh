@@ -20,8 +20,17 @@ service_active() {
   else rc-service --quiet mullscale status >/dev/null 2>&1; fi
 }
 
+# Only root can read the firewall, and status must not ask for a password.
+check_firewall() {
+  local as=()
+  [ "$(id -u)" = 0 ] || as=(sudo -n)
+  if ! "${as[@]}" true 2>/dev/null; then warn "firewall table not checked (needs root: sudo mullscale)"
+  elif "${as[@]}" nft list table inet mullscale >/dev/null 2>&1; then ok "firewall table loaded"
+  else bad "firewall table missing (run: mullscale fix)"; fi
+}
+
 cmd_status() {
-  local TS msig ts_ip peer peer_name
+  local TS msig ts_ip="" peer peer_name
   TS="$(ts_cli)"
   msig="$(to 5 "$(mullvad_cli)" status 2>/dev/null | head -1)"
   echo "${B}Apps${N}"
@@ -32,6 +41,7 @@ cmd_status() {
 
   echo "${B}Services${N}"
   if service_active; then ok "mullscale service active"; else bad "mullscale service not active (run: mullscale install)"; fi
+  check_firewall
   if ip rule show pref 5209 2>/dev/null | grep -q .; then ok "routing rule loaded"; else bad "routing rule missing (run: mullscale fix)"; fi
 
   echo "${B}Live tests${N}"

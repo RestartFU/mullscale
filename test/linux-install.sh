@@ -18,6 +18,9 @@ t "installed files are root's alone to write" not grep -q . <(find /usr/local/sh
 /usr/local/bin/mullscale install
 t "reinstall from the installed copy" loaded
 nft delete table inet mullscale
+status="$(/usr/local/bin/mullscale status 2>&1)"
+t "status reports the missing firewall table" grep -q "firewall table missing" <<<"$status"
+t "status runs without Tailscale" not grep -q "unbound variable" <<<"$status"
 /usr/local/bin/mullscale fix
 t "fix reloads it" loaded
 if [ -d /run/systemd/system ]; then
@@ -28,6 +31,8 @@ else
 fi
 /usr/local/bin/mullscale uninstall
 t "uninstall unloads it" not loaded
-t "uninstall removes every file" not ls -d /usr/local/share/mullscale /usr/local/bin/mullscale /etc/systemd/system/mullscale.service /etc/init.d/mullscale
+for f in /usr/local/share/mullscale /usr/local/bin/mullscale /etc/systemd/system/mullscale.service /etc/init.d/mullscale; do
+  t "uninstall removes $f" not ls -d "$f"
+done
 t "uninstall removes the routing rules" not grep -q 5209: <(ip rule; ip -6 rule)
 exit $fail

@@ -109,4 +109,4 @@ valid_domain() { [[ "$1" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*
 uses_systemd() { [ -d /run/systemd/system ]; }
 
 # "<ip> <name>" of the first online peer from `tailscale status` on stdin; $1 is this machine's own IP
-ts_peer_from_status() { awk -v self="$1" '$1 ~ /^100\./ && $1 != self && !/offline/ { print $1, $2; exit }'; }
+ts_peer_from_status() { awk -v self="$1" '$1 ~ /^100\./ && $1 != self && $5 !~ /^offline/ { print $1, $2; exit }'; }

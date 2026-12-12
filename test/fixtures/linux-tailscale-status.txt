@@ -1,6 +1,6 @@
 100.64.0.10    laptop    user@    linux    -
 100.64.0.40    phone     user@    android  offline, last seen 3d ago
-100.64.0.20    alpha     user@    linux    active; direct 192.0.2.20:41641, tx 100 rx 100
+100.64.0.20    offline-site-nas  user@    linux    active; direct 192.0.2.20:41641, tx 100 rx 100
 
 # Health check:
 #     - example warning

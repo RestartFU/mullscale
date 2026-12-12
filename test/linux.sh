@@ -133,7 +133,7 @@ t "the routing rules are gone" 1 grep -q 5209: <(ip rule; ip -6 rule)
 
 # shellcheck source=../lib/common.sh
 . lib/common.sh
-t "status: first online peer, not ourselves" 0 [ "$(ts_peer_from_status 100.64.0.10 < $F/linux-tailscale-status.txt)" = "100.64.0.20 alpha" ]
+t "status: first online peer, not ourselves, whatever its name" 0 [ "$(ts_peer_from_status 100.64.0.10 < $F/linux-tailscale-status.txt)" = "100.64.0.20 offline-site-nas" ]
 
 echo; echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]
