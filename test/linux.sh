@@ -11,9 +11,9 @@ TS_MARK=524288  # 0x80000; ping only takes decimal
 TS4=100.100.0.1; TS6=fd7a:115c:a1e0::1; PEER4=100.100.0.2; PEER6=fd7a:115c:a1e0::2; WEB=198.51.100.7; WEB2=198.51.100.8
 pass=0; fail=0
 t() {  # name expected-exit command...
-  local name=$1 want=$2 got; shift 2; "$@" >/dev/null 2>&1; got=$?; [ $got = 0 ] || got=1
+  local name=$1 want=$2 got out; shift 2; out="$("$@" 2>&1)"; got=$?; [ $got = 0 ] || got=1
   if [ $got = "$want" ]; then pass=$((pass + 1)); echo "ok   $name"
-  else fail=$((fail + 1)); echo "FAIL $name"; fi
+  else fail=$((fail + 1)); echo "FAIL $name"; echo "$out"; fi
 }
 
 # link <namespace> <interface> <our address> <our IPv6 address>: the namespace answers for every
