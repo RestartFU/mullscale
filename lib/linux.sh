@@ -59,6 +59,7 @@ cmd_status() {
 turn_off_blockers() {
   local MV flags; MV="$(mullvad_cli)"
   flags="$(to 5 "$MV" dns get 2>/dev/null | sed -n 's/^Block \(.*\): true$/--block-\1/p' | tr ' \n' '- ')"
+  [ -n "$flags" ] || return 0
   "$MV" dns set default >/dev/null || die "could not turn off Mullvad's DNS content blockers"
   echo "✓ Mullvad DNS content blockers turned off: Tailscale blocks their answers, so no website would load."
   echo "  To turn them back on after uninstalling: mullvad dns set default $flags"
@@ -68,7 +69,7 @@ cmd_install() {
   preflight
   echo "${B}Installing mullscale $MULLSCALE_VERSION${N}"
   linux_root /bin/bash "$SRC/libexec/linux-root" install || die "install failed"
-  if blockers_on; then turn_off_blockers; fi
+  turn_off_blockers
   echo; cmd_status
 }
 

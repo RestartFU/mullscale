@@ -63,10 +63,11 @@ add_transport_rules() {
   transport_rule -4 add
 }
 
+# If the routing rules fail to load, the firewall table stays: it keeps tailnet traffic off Wi-Fi and Ethernet.
 up() {
   load_firewall
   remove_transport_rules
-  add_transport_rules || { down; return 1; }
+  add_transport_rules || { remove_transport_rules; return 1; }
 }
 
 down() {

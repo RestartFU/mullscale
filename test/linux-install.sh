@@ -62,7 +62,7 @@ no_boot
 /usr/local/bin/mullscale fix
 t "fix does not turn starting at boot back on" not starts_at_boot
 /usr/local/bin/mullscale uninstall
-t "uninstall unloads it" not loaded
+t "uninstall removes the firewall table" not nft list table inet mullscale
 for f in /usr/local/share/mullscale /usr/local/bin/mullscale /etc/systemd/system/mullscale.service /etc/init.d/mullscale; do
   t "uninstall removes $f" not ls -d "$f"
 done

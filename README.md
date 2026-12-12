@@ -101,6 +101,8 @@ mullscale adds one nftables table and one routing rule that let tailnet traffic 
 The rules stay in place while Mullvad and Tailscale connect, disconnect and restart, so there is no background
 process: the `mullscale` service (`/etc/systemd/system/mullscale.service` or `/etc/init.d/mullscale`) loads them once
 at boot. If something else clears them (`nft flush ruleset`), run `mullscale fix`.
+A full flush also clears Mullvad's and Tailscale's own firewall rules, which mullscale can't restore: reconnect
+Mullvad and restart Tailscale before running it.
 
 As on macOS, the installer turns off Mullvad's DNS content blockers. Their servers are at `100.64.0.x`, and Tailscale
 drops their answers, so no website would load by name while Mullvad is connected. It prints the command that turns

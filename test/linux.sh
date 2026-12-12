@@ -170,9 +170,9 @@ no_ipv6_rules() {
   # shellcheck disable=SC2329  # linux-root calls it
   ip() { [ "$1 $2 $3" != "-6 rule add" ] && command ip "$@"; }; export -f ip
   ! rules up; local failed=$?; unset -f ip
-  [ $failed = 0 ] && ! nft list table inet mullscale && ! grep 5209: <(ip rule; ip -6 rule)
+  [ $failed = 0 ] && nft list table inet mullscale && ! grep 5209: <(ip rule; ip -6 rule)
 }
-t "a load that fails for lack of IPv6 routing rules leaves nothing behind" 0 no_ipv6_rules
+t "a load that fails for lack of IPv6 routing rules keeps the firewall table and no routing rule" 0 no_ipv6_rules
 
 # shellcheck source=../lib/common.sh
 . lib/common.sh
