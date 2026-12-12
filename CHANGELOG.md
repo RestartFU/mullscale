@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1
+Fix: the watcher could relaunch Tailscale over and over on a heavily loaded Mac.
+- A slow or timed-out `mullvad status` is no longer treated as a Mullvad reconnect.
+- Slow or timed-out Tailscale CLI calls count as "indeterminate", not "broken". The watcher only acts on explicit ping failures to every online peer.
+- A failure is confirmed with a second check (15 s later) after a Mullvad change, or 3 checks in a row during periodic checks.
+- Auto-repair pauses while the 5-min load average is above 3x the core count. `mullscale status` warns about this.
+- After a relaunch that doesn't help, the cooldown doubles each time (capped at 30 min). There's also a hard cap of 3 relaunches per hour.
+
 ## 1.0.0
 First public release.
 - Firewall guard: pf exception pinned to Tailscale's utun, ordered before Mullvad's kill switch, self-healing every 2 s, 120 s grace through network changes.

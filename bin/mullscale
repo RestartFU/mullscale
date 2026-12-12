@@ -66,6 +66,9 @@ cmd_status() {
     bad "Mullvad DNS content blockers are on; their 100.64.0.x servers collide with Tailscale (run: mullscale install)"
   else ok "Mullvad DNS content blockers off"; fi
 
+  local la nc; la="$(sysctl -n vm.loadavg | awk '{print int($2)}')"; nc="$(sysctl -n hw.ncpu)"
+  if [ "$la" -gt $((nc * 3)) ]; then warn "Mac is overloaded (load $la on $nc cores); the watcher pauses auto-repair until it calms down"; fi
+
   echo "${B}Services${N}"
   if launchctl print "system/$LABEL_DAEMON" >/dev/null 2>&1; then ok "firewall guard daemon loaded"; else bad "firewall guard daemon not loaded (run: mullscale install)"; fi
   if launchctl print "gui/$(id -u)/$LABEL_AGENT" >/dev/null 2>&1; then ok "Tailscale watcher loaded"; else bad "Tailscale watcher not loaded (run: mullscale install)"; fi

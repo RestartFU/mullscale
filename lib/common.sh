@@ -3,7 +3,7 @@
 # Only macOS built-ins are used (no python3: on a fresh Mac it triggers the
 # "install developer tools" dialog).
 
-MULLSCALE_VERSION="1.0.0"
+MULLSCALE_VERSION="1.0.1"
 PREFIX="${MULLSCALE_PREFIX:-/usr/local}"
 SHARE="$PREFIX/share/mullscale"
 CONF="$PREFIX/etc/mullscale.conf"
