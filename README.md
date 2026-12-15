@@ -37,7 +37,7 @@ All good.
 | Command | What it does |
 |---|---|
 | `mullscale` | Health check with live end-to-end tests |
-| `mullscale fix` | Repair now: reload the firewall exception and relaunch Tailscale |
+| `mullscale fix` | Reload the firewall and routing rules on Linux. On macOS, reload the firewall exception and relaunch Tailscale. |
 | `mullscale install` | Install, update, or repair (idempotent) |
 | `mullscale uninstall` | Remove everything |
 | `mullscale logs` | Follow both service logs (macOS) |

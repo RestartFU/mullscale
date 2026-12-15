@@ -17,6 +17,11 @@ preflight() {
   uses_systemd || command -v rc-service >/dev/null || die "systemd or OpenRC is required."
 }
 
+transport_rules_loaded() {
+  transport_rule -4 show | grep -q . || return 1
+  [ ! -e /proc/net/if_inet6 ] || transport_rule -6 show | grep -q .
+}
+
 cmd_status() {
   local TS msig ts_ip="" peer peer_name as=() verdict=""
   TS="$(ts_cli)"
@@ -38,7 +43,7 @@ cmd_status() {
     verdict="No problems found, but the firewall table was not checked."
   elif "${as[@]}" nft list table inet mullscale >/dev/null 2>&1; then ok "firewall table loaded"
   else bad "firewall table missing (run: mullscale fix)"; fi
-  if ip rule show pref 5209 2>/dev/null | grep -q .; then ok "routing rule loaded"; else bad "routing rule missing (run: mullscale fix)"; fi
+  if transport_rules_loaded 2>/dev/null; then ok "routing rule loaded"; else bad "routing rule missing (run: mullscale fix)"; fi
 
   echo "${B}Live tests${N}"
   read -r peer peer_name <<<"$(to 8 "$TS" status 2>/dev/null | ts_peer_from_status "$ts_ip")"

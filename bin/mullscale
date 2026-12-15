@@ -2,7 +2,7 @@
 # mullscale: run the Mullvad VPN app and Tailscale together on macOS and Linux.
 #
 #   mullscale [status]   health check of everything
-#   mullscale fix        repair now: reload the firewall exception + relaunch Tailscale
+#   mullscale fix        reload rules and, on macOS, relaunch Tailscale
 #   mullscale install    install or repair the background services (one admin prompt)
 #   mullscale uninstall  remove everything
 #   mullscale logs       follow the service logs (macOS)

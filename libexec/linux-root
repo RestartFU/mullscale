@@ -15,13 +15,7 @@ INITD=/etc/init.d/mullscale
 # conntrack mark, and its routing rule skips packets carrying this packet mark.
 CT_MARK=0x00000f41
 FWMARK=0x6d6f6c65
-MULLVAD_TABLE=1836018789
-TS_FWMARK=0x80000/0xff0000
 
-# tailscaled marks its own packets so that its rule 5210 sends them out the physical
-# default route, where Mullvad's kill switch rejects them. Ask Mullvad's table first.
-# That table is empty while Mullvad is disconnected, so the lookup then falls through.
-transport_rule() { ip "$1" rule "$2" pref 5209 fwmark "$TS_FWMARK" lookup "$MULLVAD_TABLE"; }
 remove_transport_rules() {
   local family
   for family in -4 -6; do
@@ -57,7 +51,6 @@ table inet mullscale {
 RULES
 }
 
-# The IPv4 rule goes last: `mullscale status` takes it as proof that the rest loaded.
 add_transport_rules() {
   if [ -e /proc/net/if_inet6 ]; then transport_rule -6 add || return; fi
   transport_rule -4 add

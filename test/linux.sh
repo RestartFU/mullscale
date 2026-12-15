@@ -153,6 +153,14 @@ sudo_locked() { stub sudo 'exit 1'; }
 status_says() { local out rc; out="$(PATH="/run/stubs:$PATH" /bin/bash /run/bin/mullscale status)"; rc=$?; echo "$out"; [ $rc = "$2" ] && grep -q "$1" <<<"$out"; }
 sudo_cached
 t "status reads the firewall through a cached sudo login" 0 status_says "firewall table loaded" 0
+ip -6 rule del pref 5209
+t "status detects a missing IPv6 rule" 0 status_says "routing rule missing" 1
+ip -4 rule del pref 5209
+ip -4 rule add pref 5209 lookup main
+ip -6 rule add pref 5209 fwmark 0x80000/0xff0000 lookup 1836018789
+t "status rejects an unrelated IPv4 rule at the same priority" 0 status_says "routing rule missing" 1
+ip -4 rule del pref 5209 lookup main
+rules up
 sudo_locked
 t "status does not call an unchecked firewall good" 0 status_says "No problems found, but the firewall table was not checked." 0
 stub mullvad "case \$1 in dns) echo 'Block ads: true' ;; *) echo Connected ;; esac"

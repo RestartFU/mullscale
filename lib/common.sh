@@ -110,3 +110,8 @@ uses_systemd() { [ -d /run/systemd/system ]; }
 
 # "<ip> <name>" of the first online peer from `tailscale status` on stdin; $1 is this machine's own IP
 ts_peer_from_status() { awk -v self="$1" '$1 ~ /^100\./ && $1 != self && $5 !~ /^offline/ && !/; offline/ { print $1, $2; exit }'; }
+
+# tailscaled marks its own packets so that its rule 5210 sends them out the physical
+# default route, where Mullvad's kill switch rejects them. Ask Mullvad's table first.
+# That table is empty while Mullvad is disconnected, so the lookup then falls through.
+transport_rule() { ip "$1" rule "$2" pref 5209 fwmark 0x80000/0xff0000 lookup 1836018789; }
